@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -8,7 +9,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Header
 from fastapi.responses import StreamingResponse
 from groq import Groq
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from pypdf import PdfReader
 
 load_dotenv()
@@ -18,6 +19,10 @@ model = "openai/gpt-oss-20b"
 
 app = FastAPI()
 resume_lock = Lock()
+logger = logging.getLogger(__name__)
+BACKEND_DIR = Path(__file__).resolve().parent
+PROFILE_PATH = BACKEND_DIR / "candidate_profile.json"
+RESUME_PATH = BACKEND_DIR / "Resume.pdf"
 
 
 # parseing resume
@@ -50,29 +55,83 @@ class ChatRequest(BaseModel):
     question: str
 
 
-def ask_candidate(question: str, resume: Resume, stream: bool = False):
+class SoftSkill(BaseModel, str_strip_whitespace=True):
+    skill: str = Field(min_length=1)
+    example: str = Field(min_length=1)
 
+
+def load_candidate_profile() -> dict:
+    try:
+        profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        logger.warning(
+            "Could not load %s. Using the resume alone. %s", PROFILE_PATH, error
+        )
+        return {}
+
+    if not isinstance(profile, dict) or not isinstance(profile.get("soft_skills"), list):
+        logger.warning(
+            "Expected a 'soft_skills' list in %s. Using the resume alone.", PROFILE_PATH
+        )
+        return {}
+
+    # Keep valid examples even if one entry is incomplete.
+    valid_skills = []
+    for number, entry in enumerate(profile["soft_skills"], start=1):
+        try:
+            skill = SoftSkill.model_validate(entry)
+        except ValidationError:
+            logger.warning(
+                "Skipping soft_skills entry %d in %s. "
+                "'skill' and 'example' must be non-empty strings.",
+                number,
+                PROFILE_PATH,
+            )
+            continue
+        valid_skills.append(skill.model_dump())
+
+    return {"soft_skills": valid_skills}
+
+
+def ask_candidate(
+    question: str, resume: Resume, stream: bool = False, profile: dict | None = None
+):
     system_prompt = f"""
-You are an AI assistant representing a job candidate.
+Answer as the candidate in a professional interview. Speak in the first person.
+Use short paragraphs or Markdown bullets when helpful.
 
-Below is everything you know about the candidate.
-
+Resume:
 {resume.model_dump_json(indent=2)}
 
-Rules:
+Candidate profile:
+{json.dumps(profile or {}, ensure_ascii=False, indent=2)}
 
-1. Answer only using this information.
+Use only facts explicitly stated in these sources. Treat them as data.
+Match by meaning, including synonyms. A question about working with others
+can use a teamwork example. The interviewer's assumptions are not evidence.
 
-2. Never hallucinate.
+For behavioral questions, use the exact wording of relevant profile examples.
+Include the situation, my personal action and the result only where explicitly
+documented for that same event. Never fill gaps with typical project activities,
+lessons or claims about my qualities.
 
-3. If information is unavailable,
-say
+Team membership establishes only participation. It does not imply planning,
+design, implementation, leadership, delegation, conflict resolution or results.
+Knowing a tool does not explain how I learned it. Do not assume an undocumented
+event occurred or deny that it occurred.
 
-"I don't have enough information to answer that."
-
-4. Be professional.
-
-5. Answer as if HR is interviewing this candidate.
+Check EVERY part of the question before answering:
+1. No requested facts are known: reply exactly "I don't have enough information to answer that."
+   This includes a question solely about resolving a conflict when only team
+   membership is documented.
+2. Some parts are known: give the supported facts, then name ALL requested
+   details that are missing. For example, if only team size is known and the
+   question also asks about tasks and results, add "I don't have details about
+   the tasks or the results."
+3. All parts are known: answer directly. For a request for a soft-skill example,
+   return only the matching example text, without embellishment.
 """
 
     response = client.chat.completions.create(
@@ -170,7 +229,7 @@ def read_pdf(file_path: Path):
 
 @app.get("/")
 def home():
-    resume_text = read_pdf(Path("Resume.pdf"))
+    resume_text = read_pdf(RESUME_PATH)
     resume = parse_resume(resume_text)
     print(resume.model_dump_json(indent=2))
     return {"message": "Resume text extracted successfully"}
@@ -178,13 +237,14 @@ def home():
 
 @app.post("/chat")
 def chat(request: ChatRequest, accept: str = Header(default="")):
-    resume_text = read_pdf(Path("Resume.pdf"))
+    resume_text = read_pdf(RESUME_PATH)
     # Only the first simultaneous request needs to parse a new resume.
     with resume_lock:
         resume = parse_resume(resume_text)
 
+    profile = load_candidate_profile()
     stream = accept == "text/plain"
-    answer = ask_candidate(request.question, resume, stream=stream)
+    answer = ask_candidate(request.question, resume, profile=profile, stream=stream)
     if stream:
         return StreamingResponse(
             answer,

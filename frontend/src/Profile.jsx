@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import {
-  ArrowUpRight, ChevronDown, CodeXml, FolderOpen, GraduationCap, Sparkles, SquareTerminal,
+  ArrowUpRight, ChevronDown, CodeXml, FolderOpen, Sparkles, SquareTerminal, UsersRound,
 } from 'lucide-react'
 
 const suggestedQuestions = [
   { icon: CodeXml, text: 'What technical skills do you have?' },
   { icon: FolderOpen, text: 'Can you walk me through one of your projects?' },
-  { icon: GraduationCap, text: 'What is your educational background?' },
+  { icon: UsersRound, text: 'Tell me about a time you worked in a team.' },
   { icon: SquareTerminal, text: 'What experience do you have with Python?' },
 ]
 
