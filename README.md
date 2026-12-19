@@ -2,6 +2,10 @@
 
 knowMeAI is Chandan Kumar’s interactive portfolio. Recruiters can ask about his skills, projects, education, and experience, then read the answer as it streams into the chat.
 
+## Live Demo
+
+https://knowmeai.onrender.com
+
 Try asking **“How did you use Python in your projects?”** The assistant uses the résumé as its source. When the résumé lacks an answer, the prompt instructs the assistant to say so.
 
 ![The knowMeAI portfolio with Chandan’s profile, four suggested questions, and a chat composer](docs/portfolio.png)
